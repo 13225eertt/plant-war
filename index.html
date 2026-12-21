@@ -1032,6 +1032,12 @@ button { font-family: inherit; border: 0; cursor: pointer; }
     }
   }
 
+  function ensureLoop() {
+    if (raf) return;
+    last = performance.now();
+    raf = requestAnimationFrame(frame);
+  }
+
   function showBoard() {
     menu.hidden = true;
     document.getElementById('lobby').hidden = true;
@@ -1039,13 +1045,18 @@ button { font-family: inherit; border: 0; cursor: pointer; }
     endEl.hidden = true;
     pauseLayer.hidden = true;
     document.getElementById('disconnect').hidden = true;
+    const firstShow = gameEl.hidden;
     gameEl.hidden = false;
     applyRole();
-    requestAnimationFrame(function () {
+    if (firstShow || !metrics) {
+      void gameEl.offsetWidth;
       layout();
-      last = performance.now();
-      if (!raf) raf = requestAnimationFrame(frame);
-    });
+    }
+    ensureLoop();
+    if (game) {
+      syncHud();
+      render();
+    }
   }
 
   function makeSnap() {
@@ -1122,10 +1133,12 @@ button { font-family: inherit; border: 0; cursor: pointer; }
     else game.state = snap;
     if (snap.phase !== 'end') {
       ended = false;
-      endEl.hidden = true;
+      if (!endEl.hidden) endEl.hidden = true;
     }
-    if (gameEl.hidden || !document.getElementById('draft').hidden || !raf) {
-      showBoard();
+    if (gameEl.hidden || !document.getElementById('draft').hidden) showBoard();
+    else {
+      syncHud();
+      render();
     }
   }
 
@@ -1579,12 +1592,23 @@ button { font-family: inherit; border: 0; cursor: pointer; }
   }
 
   function layout() {
+    if (gameEl.hidden) return;
     const rect = canvas.getBoundingClientRect();
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const w = Math.max(1, rect.width);
     const h = Math.max(1, rect.height);
-    canvas.width = Math.round(w * dpr);
-    canvas.height = Math.round(h * dpr);
+    const nextW = Math.max(1, Math.round(w * dpr));
+    const nextH = Math.max(1, Math.round(h * dpr));
+    const bitmapChanged = canvas.width !== nextW || canvas.height !== nextH;
+    const cssChanged = !metrics || Math.abs(metrics.w - w) > 0.05 || Math.abs(metrics.h - h) > 0.05;
+    if (!bitmapChanged && !cssChanged) {
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      return;
+    }
+    if (bitmapChanged) {
+      canvas.width = nextW;
+      canvas.height = nextH;
+    }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const houseW = Math.max(42, w * 0.09);
     const coreW = Math.max(40, w * 0.08);
@@ -1608,6 +1632,7 @@ button { font-family: inherit; border: 0; cursor: pointer; }
         petal: rnd() > 0.5 ? '#ffd0e0' : '#fff4a8',
       });
     }
+    if (game) render();
   }
 
   function worldFromClient(cx, cy) {
@@ -1633,17 +1658,29 @@ button { font-family: inherit; border: 0; cursor: pointer; }
     return String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
   }
 
+  const hudCache = {};
+  function setText(id, value) {
+    if (hudCache[id] === value) return;
+    hudCache[id] = value;
+    document.getElementById(id).textContent = value;
+  }
+  function setWidth(id, value) {
+    if (hudCache[id] === value) return;
+    hudCache[id] = value;
+    document.getElementById(id).style.width = value;
+  }
+
   function syncHud() {
     const S = game.state;
-    document.getElementById('sun-num').textContent = String(Math.floor(S.sun));
-    document.getElementById('brain-num').textContent = String(Math.floor(S.brains));
-    document.getElementById('timer').textContent = fmt(S.timeLeft);
+    setText('sun-num', String(Math.floor(S.sun)));
+    setText('brain-num', String(Math.floor(S.brains)));
+    setText('timer', fmt(S.timeLeft));
     const hp = Math.max(0, S.houseHp / B.houseHp);
     const cp = Math.max(0, S.coreHp / B.coreHp);
-    document.getElementById('house-bar').style.width = (hp * 100) + '%';
-    document.getElementById('core-bar').style.width = (cp * 100) + '%';
-    document.getElementById('house-num').textContent = String(Math.ceil(Math.max(0, S.houseHp)));
-    document.getElementById('core-num').textContent = String(Math.ceil(Math.max(0, S.coreHp)));
+    setWidth('house-bar', (hp * 100) + '%');
+    setWidth('core-bar', (cp * 100) + '%');
+    setText('house-num', String(Math.ceil(Math.max(0, S.houseHp))));
+    setText('core-num', String(Math.ceil(Math.max(0, S.coreHp))));
     document.getElementById('house-wrap').classList.toggle('danger', hp < 0.3);
     document.querySelectorAll('#plant-cards .card').forEach(function (btn) {
       const id = btn.dataset.card;
@@ -1673,9 +1710,10 @@ button { font-family: inherit; border: 0; cursor: pointer; }
     if (selectedZombie) zh.textContent = B.zombies[selectedZombie].name + '：' + B.zombies[selectedZombie].blurb;
     else zh.textContent = '点僵尸，再点车道';
     if (S.phase === 'countdown') {
-      countEl.hidden = false;
-      countEl.textContent = String(Math.max(1, Math.ceil(S.countdown)));
-    } else countEl.hidden = true;
+      if (countEl.hidden) countEl.hidden = false;
+      const label = String(Math.max(1, Math.ceil(S.countdown)));
+      if (countEl.textContent !== label) countEl.textContent = label;
+    } else if (!countEl.hidden) countEl.hidden = true;
   }
 
   function render() {
@@ -2093,6 +2131,7 @@ button { font-family: inherit; border: 0; cursor: pointer; }
   let ended = false;
   function frame(now) {
     raf = requestAnimationFrame(frame);
+    if (!gameEl.hidden) layout();
     if (!game) return;
     const dt = Math.min(0.05, (now - last) / 1000 || 0);
     last = now;
@@ -2242,7 +2281,10 @@ button { font-family: inherit; border: 0; cursor: pointer; }
     const lineup = { plants: draft.plants.slice(), zombies: draft.zombies.slice() };
     buildCards(lineup);
     document.getElementById('draft').hidden = true;
-    if (online.mode === 'net' && !online.host) return;
+    if (online.mode === 'net' && !online.host) {
+      showBoard();
+      return;
+    }
     game = LawnRules.createGame({ seed: (Math.random() * 1e9) | 0, lineup: lineup });
     paused = false;
     ended = false;
@@ -2336,7 +2378,10 @@ button { font-family: inherit; border: 0; cursor: pointer; }
   window.addEventListener('pointerup', onPointerUp);
   window.addEventListener('pointercancel', function (e) { pointers.delete(e.pointerId); });
   window.addEventListener('contextmenu', function (e) { e.preventDefault(); });
-  window.addEventListener('resize', function () { if (!gameEl.hidden) layout(); });
+  function onViewportChange() { if (!gameEl.hidden) layout(); }
+  window.addEventListener('resize', onViewportChange);
+  window.addEventListener('orientationchange', onViewportChange);
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', onViewportChange);
 
   buildCards();
   setMuted(false);
