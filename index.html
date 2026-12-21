@@ -1124,7 +1124,9 @@ button { font-family: inherit; border: 0; cursor: pointer; }
       ended = false;
       endEl.hidden = true;
     }
-    showBoard();
+    if (gameEl.hidden || !document.getElementById('draft').hidden || !raf) {
+      showBoard();
+    }
   }
 
   function sideLabel(side) {
@@ -1520,8 +1522,12 @@ button { font-family: inherit; border: 0; cursor: pointer; }
     const w = 36, h = 32;
     canvas.style.width = w + 'px';
     canvas.style.height = h + 'px';
-    canvas.width = Math.round(w * dpr);
-    canvas.height = Math.round(h * dpr);
+    const nextW = Math.round(w * dpr);
+    const nextH = Math.round(h * dpr);
+    if (canvas.width !== nextW || canvas.height !== nextH) {
+      canvas.width = nextW;
+      canvas.height = nextH;
+    }
     c.setTransform(dpr, 0, 0, dpr, 0, 0);
     c.clearRect(0, 0, w, h);
     c.translate(w / 2, h * 0.78);
