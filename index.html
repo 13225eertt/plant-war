@@ -486,6 +486,7 @@ button { font-family: inherit; border: 0; cursor: pointer; }
         ? (0.55 + Math.floor(Math.max(0, Math.min(B.rows - 1, y))) + (rnd() * 0.3))
         : y;
       S.orbs.push({
+        uid: S.seq++,
         x: x,
         y: falling ? -0.35 : y - 0.45,
         targetY: Math.max(0.3, Math.min(B.rows - 0.25, targetY)),
@@ -503,6 +504,7 @@ button { font-family: inherit; border: 0; cursor: pointer; }
         const a = rnd() * Math.PI * 2;
         const sp = 0.4 + rnd() * 1.6;
         S.particles.push({
+          uid: S.seq++,
           x: x, y: y,
           vx: Math.cos(a) * sp,
           vy: Math.sin(a) * sp - 0.3,
@@ -517,7 +519,7 @@ button { font-family: inherit; border: 0; cursor: pointer; }
 
     function floatText(x, y, text, color) {
       if (headless) return;
-      S.floats.push({ x: x, y: y, text: text, color: color, life: 1.05 });
+      S.floats.push({ uid: S.seq++, x: x, y: y, text: text, color: color, life: 1.05 });
       if (S.floats.length > 18) S.floats.shift();
     }
 
@@ -778,6 +780,7 @@ button { font-family: inherit; border: 0; cursor: pointer; }
           p.fire -= dt;
           if (p.fire <= 0) {
             S.shots.push({
+              uid: S.seq++,
               row: p.row,
               x: p.col + 0.78,
               dmg: def.dmg,
@@ -989,6 +992,18 @@ button { font-family: inherit; border: 0; cursor: pointer; }
     sendAccum: 0,
     dirty: false,
     alive: false,
+    snapSeq: 0,
+  };
+
+  const SNAP_DT = 0.04;
+  const remote = {
+    buf: [],
+    playT: 0,
+    delay: 0.055,
+    ready: false,
+    primed: false,
+    lastPaused: false,
+    view: null,
   };
 
   function controls(side) {
@@ -1059,41 +1074,68 @@ button { font-family: inherit; border: 0; cursor: pointer; }
     }
   }
 
+  function q3(n) { return Math.round((Number(n) || 0) * 1000) / 1000; }
+  function q2(n) { return Math.round((Number(n) || 0) * 100) / 100; }
+  function q1(n) { return Math.round((Number(n) || 0) * 10) / 10; }
+
+  function copyCd(src) {
+    const out = {};
+    Object.keys(src || {}).forEach(function (k) { out[k] = q2(src[k]); });
+    return out;
+  }
+
   function makeSnap() {
     const S = game.state;
     const slim = function (list, pick) {
       const out = [];
-      for (let i = 0; i < list.length; i++) out.push(pick(list[i]));
+      for (let i = 0; i < list.length; i++) {
+        if (list[i] && list[i].dead) continue;
+        out.push(pick(list[i]));
+      }
       return out;
     };
+    online.snapSeq += 1;
     return {
+      seq: online.snapSeq,
       phase: S.phase,
-      countdown: S.countdown,
-      timeLeft: S.timeLeft,
-      sun: S.sun,
-      brains: S.brains,
-      houseHp: S.houseHp,
-      coreHp: S.coreHp,
+      countdown: q3(S.countdown),
+      timeLeft: q3(S.timeLeft),
+      sun: q1(S.sun),
+      brains: q1(S.brains),
+      houseHp: q1(S.houseHp),
+      coreHp: q1(S.coreHp),
       winReason: S.winReason,
       winner: S.winner,
-      t: S.t,
-      shake: S.shake,
-      plantCd: S.plantCd,
-      zombieCd: S.zombieCd,
+      t: q3(S.t),
+      shake: q2(S.shake),
+      plantCd: copyCd(S.plantCd),
+      zombieCd: copyCd(S.zombieCd),
       garden: slim(S.garden, function (p) {
-        return { type: p.type, row: p.row, col: p.col, hp: p.hp, maxHp: p.maxHp, hit: p.hit, dying: p.dying, fuse: p.fuse, dead: p.dead };
+        return {
+          uid: p.uid, type: p.type, row: p.row, col: p.col,
+          hp: q1(p.hp), maxHp: p.maxHp, hit: q2(p.hit), dying: q2(p.dying), fuse: q2(p.fuse),
+        };
       }),
       horde: slim(S.horde, function (z) {
         return {
-          type: z.type, row: z.row, x: z.x, hp: z.hp, maxHp: z.maxHp, hit: z.hit,
-          dying: z.dying, slow: z.slow, eating: z.eating, jumping: z.jumping, anim: z.anim, dead: z.dead,
+          uid: z.uid, type: z.type, row: z.row, x: q3(z.x), hp: q1(z.hp), maxHp: z.maxHp, hit: q2(z.hit),
+          dying: q2(z.dying), slow: q2(z.slow), eating: !!z.eating, jumping: q2(z.jumping), anim: q3(z.anim),
         };
       }),
-      shots: slim(S.shots, function (s) { return { row: s.row, x: s.x, kind: s.kind, dead: s.dead }; }),
-      orbs: slim(S.orbs, function (o) { return { x: o.x, y: o.y, bob: o.bob, dead: o.dead }; }),
-      floats: slim(S.floats, function (f) { return { x: f.x, y: f.y, text: f.text, color: f.color, life: f.life }; }),
-      particles: slim(S.particles.slice(-24), function (p) {
-        return { x: p.x, y: p.y, life: p.life, max: p.max, color: p.color, size: p.size };
+      shots: slim(S.shots, function (s) {
+        return { uid: s.uid, row: s.row, x: q3(s.x), kind: s.kind, speed: q2(s.speed) };
+      }),
+      orbs: slim(S.orbs, function (o) {
+        return { uid: o.uid, x: q3(o.x), y: q3(o.y), bob: q3(o.bob) };
+      }),
+      floats: slim(S.floats, function (f) {
+        return { uid: f.uid, x: q3(f.x), y: q3(f.y), text: f.text, color: f.color, life: q2(f.life) };
+      }),
+      particles: slim(S.particles.slice(-28), function (p) {
+        return {
+          uid: p.uid, x: q3(p.x), y: q3(p.y), vx: q2(p.vx), vy: q2(p.vy),
+          life: q2(p.life), max: q2(p.max), color: p.color, size: q1(p.size),
+        };
       }),
     };
   }
@@ -1101,6 +1143,362 @@ button { font-family: inherit; border: 0; cursor: pointer; }
   function pushState() {
     if (online.mode !== 'net' || !online.host || !game) return;
     netSend({ t: 'state', snap: makeSnap(), paused: paused });
+  }
+
+  function resetRemote() {
+    remote.buf = [];
+    remote.playT = 0;
+    remote.delay = 0.055;
+    remote.ready = false;
+    remote.primed = false;
+    remote.lastPaused = false;
+    remote.view = null;
+  }
+
+  function cloneList(list, mapFn) {
+    const src = list || [];
+    const out = [];
+    for (let i = 0; i < src.length; i++) out.push(mapFn(src[i]));
+    return out;
+  }
+
+  function cloneSnap(snap) {
+    return {
+      seq: snap.seq,
+      phase: snap.phase,
+      countdown: snap.countdown,
+      timeLeft: snap.timeLeft,
+      sun: snap.sun,
+      brains: snap.brains,
+      houseHp: snap.houseHp,
+      coreHp: snap.coreHp,
+      winReason: snap.winReason,
+      winner: snap.winner,
+      t: snap.t,
+      shake: snap.shake,
+      plantCd: copyCd(snap.plantCd),
+      zombieCd: copyCd(snap.zombieCd),
+      garden: cloneList(snap.garden, function (p) {
+        return { uid: p.uid, type: p.type, row: p.row, col: p.col, hp: p.hp, maxHp: p.maxHp, hit: p.hit, dying: p.dying, fuse: p.fuse, dead: false };
+      }),
+      horde: cloneList(snap.horde, function (z) {
+        return {
+          uid: z.uid, type: z.type, row: z.row, x: z.x, hp: z.hp, maxHp: z.maxHp, hit: z.hit,
+          dying: z.dying, slow: z.slow, eating: z.eating, jumping: z.jumping, anim: z.anim, dead: false,
+        };
+      }),
+      shots: cloneList(snap.shots, function (s) {
+        return { uid: s.uid, row: s.row, x: s.x, kind: s.kind, speed: s.speed, dead: false };
+      }),
+      orbs: cloneList(snap.orbs, function (o) {
+        return { uid: o.uid, x: o.x, y: o.y, bob: o.bob, dead: false };
+      }),
+      floats: cloneList(snap.floats, function (f) {
+        return { uid: f.uid, x: f.x, y: f.y, text: f.text, color: f.color, life: f.life };
+      }),
+      particles: cloneList(snap.particles, function (p) {
+        return { uid: p.uid, x: p.x, y: p.y, vx: p.vx, vy: p.vy, life: p.life, max: p.max, color: p.color, size: p.size };
+      }),
+    };
+  }
+
+  function lerp(a, b, t) {
+    return a + (b - a) * t;
+  }
+
+  function indexByUid(list, fallback) {
+    const map = {};
+    (list || []).forEach(function (item, i) {
+      const key = item.uid != null ? 'u' + item.uid : fallback(item, i);
+      map[key] = item;
+    });
+    return map;
+  }
+
+  function mixCd(a, b, alpha, extra) {
+    const out = {};
+    const keys = {};
+    Object.keys(a || {}).forEach(function (k) { keys[k] = 1; });
+    Object.keys(b || {}).forEach(function (k) { keys[k] = 1; });
+    Object.keys(keys).forEach(function (k) {
+      out[k] = Math.max(0, lerp(a && a[k] || 0, b && b[k] || 0, alpha) - (extra || 0));
+    });
+    return out;
+  }
+
+  function interpGarden(prev, next, alpha) {
+    const aMap = indexByUid(prev, function (p) { return 'p' + p.row + ':' + p.col + ':' + p.type; });
+    const bMap = indexByUid(next, function (p) { return 'p' + p.row + ':' + p.col + ':' + p.type; });
+    const out = [];
+    Object.keys(bMap).forEach(function (key) {
+      const b = bMap[key];
+      const a = aMap[key];
+      if (!a) {
+        out.push({ uid: b.uid, type: b.type, row: b.row, col: b.col, hp: b.hp, maxHp: b.maxHp, hit: b.hit, dying: b.dying, fuse: b.fuse, dead: false });
+        return;
+      }
+      out.push({
+        uid: b.uid, type: b.type, row: b.row, col: b.col,
+        hp: lerp(a.hp, b.hp, alpha), maxHp: b.maxHp,
+        hit: lerp(a.hit || 0, b.hit || 0, alpha),
+        dying: lerp(a.dying || 0, b.dying || 0, alpha),
+        fuse: lerp(a.fuse || 0, b.fuse || 0, alpha),
+        dead: false,
+      });
+    });
+    Object.keys(aMap).forEach(function (key) {
+      if (bMap[key] || alpha >= 1) return;
+      const a = aMap[key];
+      out.push({ uid: a.uid, type: a.type, row: a.row, col: a.col, hp: a.hp, maxHp: a.maxHp, hit: a.hit, dying: a.dying, fuse: a.fuse, dead: false });
+    });
+    return out;
+  }
+
+  function interpHorde(prev, next, alpha, extra, span) {
+    span = Math.max(0.0001, span || 0.04);
+    const aMap = indexByUid(prev, function (z, i) { return 'z' + i; });
+    const bMap = indexByUid(next, function (z, i) { return 'z' + i; });
+    const out = [];
+    Object.keys(bMap).forEach(function (key) {
+      const b = bMap[key];
+      const a = aMap[key];
+      if (!a) {
+        out.push({
+          uid: b.uid, type: b.type, row: b.row, x: b.x, hp: b.hp, maxHp: b.maxHp, hit: b.hit,
+          dying: b.dying, slow: b.slow, eating: b.eating, jumping: b.jumping, anim: (b.anim || 0) + extra, dead: false,
+        });
+        return;
+      }
+      let x = lerp(a.x, b.x, alpha);
+      if (Math.abs(b.x - a.x) > 1.8) x = alpha < 1 ? a.x : b.x;
+      if (extra > 0) x += ((b.x - a.x) / span) * extra;
+      out.push({
+        uid: b.uid, type: b.type, row: b.row, x: x,
+        hp: lerp(a.hp, b.hp, alpha), maxHp: b.maxHp,
+        hit: Math.max(0, lerp(a.hit || 0, b.hit || 0, alpha) - extra),
+        dying: Math.max(0, lerp(a.dying || 0, b.dying || 0, alpha) - extra),
+        slow: Math.max(0, lerp(a.slow || 0, b.slow || 0, alpha) - extra),
+        eating: alpha < 0.5 ? !!a.eating : !!b.eating,
+        jumping: Math.max(0, lerp(a.jumping || 0, b.jumping || 0, alpha) - extra),
+        anim: lerp(a.anim || 0, b.anim || 0, alpha) + extra,
+        dead: false,
+      });
+    });
+    Object.keys(aMap).forEach(function (key) {
+      if (bMap[key] || alpha >= 1) return;
+      const a = aMap[key];
+      out.push({
+        uid: a.uid, type: a.type, row: a.row, x: a.x, hp: a.hp, maxHp: a.maxHp, hit: a.hit,
+        dying: a.dying, slow: a.slow, eating: a.eating, jumping: a.jumping, anim: a.anim, dead: false,
+      });
+    });
+    return out;
+  }
+
+  function interpShots(prev, next, alpha, extra) {
+    const aMap = indexByUid(prev, function (s, i) { return 's' + i; });
+    const bMap = indexByUid(next, function (s, i) { return 's' + i; });
+    const out = [];
+    Object.keys(bMap).forEach(function (key) {
+      const b = bMap[key];
+      const a = aMap[key];
+      let x = a ? lerp(a.x, b.x, alpha) : b.x;
+      if (a && Math.abs(b.x - a.x) > 1.6) x = alpha < 1 ? a.x : b.x;
+      if (extra > 0) x += (b.speed || 6.5) * extra;
+      out.push({ uid: b.uid, row: b.row, x: x, kind: b.kind, speed: b.speed, dead: false });
+    });
+    Object.keys(aMap).forEach(function (key) {
+      if (bMap[key] || alpha >= 1) return;
+      const a = aMap[key];
+      out.push({ uid: a.uid, row: a.row, x: a.x, kind: a.kind, speed: a.speed, dead: false });
+    });
+    return out;
+  }
+
+  function interpOrbs(prev, next, alpha, extra, span) {
+    span = Math.max(0.0001, span || 0.04);
+    const aMap = indexByUid(prev, function (o, i) { return 'o' + i; });
+    const bMap = indexByUid(next, function (o, i) { return 'o' + i; });
+    const out = [];
+    Object.keys(bMap).forEach(function (key) {
+      const b = bMap[key];
+      const a = aMap[key];
+      let y = a ? lerp(a.y, b.y, alpha) : b.y;
+      if (extra > 0 && a) y += ((b.y - a.y) / span) * extra;
+      out.push({
+        uid: b.uid,
+        x: a ? lerp(a.x, b.x, alpha) : b.x,
+        y: y,
+        bob: (a ? lerp(a.bob || 0, b.bob || 0, alpha) : (b.bob || 0)) + extra * 2.2,
+        dead: false,
+      });
+    });
+    Object.keys(aMap).forEach(function (key) {
+      if (bMap[key] || alpha >= 1) return;
+      const a = aMap[key];
+      out.push({ uid: a.uid, x: a.x, y: a.y, bob: a.bob, dead: false });
+    });
+    return out;
+  }
+
+  function interpFloats(prev, next, alpha, extra) {
+    const aMap = indexByUid(prev, function (f, i) { return 'f' + i + ':' + f.text; });
+    const bMap = indexByUid(next, function (f, i) { return 'f' + i + ':' + f.text; });
+    const out = [];
+    Object.keys(bMap).forEach(function (key) {
+      const b = bMap[key];
+      const a = aMap[key];
+      const life = (a ? lerp(a.life, b.life, alpha) : b.life) - extra;
+      if (life <= 0) return;
+      out.push({
+        uid: b.uid,
+        x: a ? lerp(a.x, b.x, alpha) : b.x,
+        y: (a ? lerp(a.y, b.y, alpha) : b.y) - extra * 0.35,
+        text: b.text, color: b.color, life: life,
+      });
+    });
+    Object.keys(aMap).forEach(function (key) {
+      if (bMap[key] || alpha >= 1) return;
+      const a = aMap[key];
+      if (a.life > 0) out.push({ uid: a.uid, x: a.x, y: a.y, text: a.text, color: a.color, life: a.life });
+    });
+    return out;
+  }
+
+  function interpParticles(prev, next, alpha, extra) {
+    const aMap = indexByUid(prev, function (p, i) { return 'k' + i; });
+    const bMap = indexByUid(next, function (p, i) { return 'k' + i; });
+    const out = [];
+    Object.keys(bMap).forEach(function (key) {
+      const b = bMap[key];
+      const a = aMap[key];
+      let x = a ? lerp(a.x, b.x, alpha) : b.x;
+      let y = a ? lerp(a.y, b.y, alpha) : b.y;
+      let life = a ? lerp(a.life, b.life, alpha) : b.life;
+      if (extra > 0) {
+        x += (b.vx || 0) * extra;
+        y += (b.vy || 0) * extra;
+        life -= extra;
+      }
+      if (life <= 0) return;
+      out.push({
+        uid: b.uid, x: x, y: y, vx: b.vx, vy: b.vy,
+        life: life, max: b.max, color: b.color, size: b.size,
+      });
+    });
+    Object.keys(aMap).forEach(function (key) {
+      if (bMap[key] || alpha >= 1) return;
+      const a = aMap[key];
+      if (a.life > 0) out.push({ uid: a.uid, x: a.x, y: a.y, vx: a.vx, vy: a.vy, life: a.life, max: a.max, color: a.color, size: a.size });
+    });
+    return out;
+  }
+
+  function blendSnaps(a, b, alpha, extra, span) {
+    alpha = Math.max(0, Math.min(1, alpha));
+    extra = Math.max(0, extra || 0);
+    span = Math.max(0.0001, span || 0.04);
+    const srcA = a || b;
+    const srcB = b || a;
+    return {
+      seq: srcB.seq,
+      phase: extra > 0 || alpha >= 0.5 ? srcB.phase : srcA.phase,
+      countdown: Math.max(0, lerp(srcA.countdown || 0, srcB.countdown || 0, alpha) - extra),
+      timeLeft: Math.max(0, lerp(srcA.timeLeft || 0, srcB.timeLeft || 0, alpha) - extra),
+      sun: lerp(srcA.sun || 0, srcB.sun || 0, alpha),
+      brains: lerp(srcA.brains || 0, srcB.brains || 0, alpha),
+      houseHp: lerp(srcA.houseHp || 0, srcB.houseHp || 0, alpha),
+      coreHp: lerp(srcA.coreHp || 0, srcB.coreHp || 0, alpha),
+      winReason: srcB.winReason,
+      winner: srcB.winner,
+      t: lerp(srcA.t || 0, srcB.t || 0, alpha) + extra,
+      shake: Math.max(0, lerp(srcA.shake || 0, srcB.shake || 0, alpha) - extra * 14),
+      plantCd: mixCd(srcA.plantCd, srcB.plantCd, alpha, extra),
+      zombieCd: mixCd(srcA.zombieCd, srcB.zombieCd, alpha, extra),
+      garden: interpGarden(srcA.garden, srcB.garden, alpha),
+      horde: interpHorde(srcA.horde, srcB.horde, alpha, extra, span),
+      shots: interpShots(srcA.shots, srcB.shots, alpha, extra),
+      orbs: interpOrbs(srcA.orbs, srcB.orbs, alpha, extra, span),
+      floats: interpFloats(srcA.floats, srcB.floats, alpha, extra),
+      particles: interpParticles(srcA.particles, srcB.particles, alpha, extra),
+    };
+  }
+
+  function sampleRemote(playT) {
+    const buf = remote.buf;
+    if (!buf.length) return remote.view;
+    if (playT <= buf[0].t || buf.length === 1) {
+      const view = cloneSnap(buf[0].snap);
+      const extra = Math.max(0, playT - buf[0].t);
+      if (extra > 0) return blendSnaps(buf[0].snap, buf[0].snap, 1, extra, 0.04);
+      return view;
+    }
+    for (let i = 0; i < buf.length - 1; i++) {
+      if (playT >= buf[i].t && playT <= buf[i + 1].t) {
+        const span = Math.max(0.0001, buf[i + 1].t - buf[i].t);
+        return blendSnaps(buf[i].snap, buf[i + 1].snap, (playT - buf[i].t) / span, 0, span);
+      }
+    }
+    const last = buf[buf.length - 1];
+    const prev = buf.length > 1 ? buf[buf.length - 2] : last;
+    const span = Math.max(0.0001, last.t - prev.t);
+    return blendSnaps(prev.snap, last.snap, 1, Math.max(0, playT - last.t), span);
+  }
+
+  function pushRemoteSnap(snap) {
+    const t = Number(snap.t) || 0;
+    if (remote.buf.length) {
+      const last = remote.buf[remote.buf.length - 1];
+      if (snap.seq != null && last.snap.seq != null && snap.seq <= last.snap.seq) return;
+      if (t + 0.0001 < last.t) return;
+      if (Math.abs(t - last.t) < 0.0001) {
+        remote.buf[remote.buf.length - 1] = { t: t, snap: cloneSnap(snap) };
+        return;
+      }
+    }
+    remote.buf.push({ t: t, snap: cloneSnap(snap) });
+    while (remote.buf.length > 10) remote.buf.shift();
+    if (!remote.ready) {
+      remote.playT = t;
+      remote.ready = true;
+    }
+    const newest = remote.buf[remote.buf.length - 1].t;
+    if (remote.buf.length >= 2) {
+      const gap = newest - remote.buf[remote.buf.length - 2].t;
+      if (gap > 0.02 && gap < 0.25) {
+        remote.delay = Math.max(0.05, Math.min(0.12, gap * 1.35));
+      }
+    }
+    if (newest - remote.playT > remote.delay + 0.2) remote.playT = newest - remote.delay;
+  }
+
+  function tickRemote(dt) {
+    if (!remote.buf.length) return;
+    const newest = remote.buf[remote.buf.length - 1];
+    if (paused) {
+      remote.playT = newest.t;
+      remote.view = cloneSnap(newest.snap);
+      game.state = remote.view;
+      remote.lastPaused = true;
+      return;
+    }
+    if (remote.lastPaused) {
+      remote.playT = Math.max(remote.buf[0].t, newest.t - remote.delay);
+      remote.primed = true;
+      remote.lastPaused = false;
+    }
+    if (game.state && game.state.phase !== 'end') {
+      remote.playT += remote.primed ? dt : dt * 0.45;
+    }
+    if (!remote.primed && newest.t - remote.playT >= remote.delay) remote.primed = true;
+    const lag = newest.t - remote.playT;
+    if (lag > remote.delay + 0.16) remote.playT += Math.min(dt * 0.35, lag - remote.delay);
+    if (lag < remote.delay - 0.03 && remote.playT < newest.t) remote.playT -= dt * 0.12;
+    if (newest.t - remote.playT > remote.delay + 0.22) remote.playT = newest.t - remote.delay;
+    if (remote.playT > newest.t + 0.1) remote.playT = newest.t + 0.1;
+    if (remote.playT < remote.buf[0].t) remote.playT = remote.buf[0].t;
+    remote.view = sampleRemote(remote.playT);
+    game.state = remote.view;
   }
 
   function applyCmd(cmd) {
@@ -1129,8 +1527,13 @@ button { font-family: inherit; border: 0; cursor: pointer; }
     snap.horde = snap.horde || [];
     snap.shots = snap.shots || [];
     snap.orbs = snap.orbs || [];
-    if (!game || !game.remote) game = { remote: true, state: snap };
-    else game.state = snap;
+    snap.plantCd = snap.plantCd || {};
+    snap.zombieCd = snap.zombieCd || {};
+    pushRemoteSnap(snap);
+    const view = remote.buf.length ? sampleRemote(remote.playT) : cloneSnap(snap);
+    remote.view = view;
+    if (!game || !game.remote) game = { remote: true, state: view };
+    else game.state = view;
     if (snap.phase !== 'end') {
       ended = false;
       if (!endEl.hidden) endEl.hidden = true;
@@ -2145,12 +2548,18 @@ button { font-family: inherit; border: 0; cursor: pointer; }
       }
       if (online.host) {
         online.sendAccum += dt;
-        if (online.dirty || online.sendAccum > 0.1) {
+        if (online.dirty) {
           online.sendAccum = 0;
           online.dirty = false;
           pushState();
+        } else if (online.sendAccum >= SNAP_DT) {
+          online.sendAccum -= SNAP_DT;
+          if (online.sendAccum > SNAP_DT) online.sendAccum = 0;
+          pushState();
         }
       }
+    } else if (online.mode === 'net' && !online.host && game && game.remote) {
+      tickRemote(paused ? 0 : dt);
     }
     if (game.state.phase === 'end' && !ended) {
       ended = true;
@@ -2266,6 +2675,8 @@ button { font-family: inherit; border: 0; cursor: pointer; }
   function openDraft() {
     draft = freshDraft();
     ended = false;
+    resetRemote();
+    online.snapSeq = 0;
     endEl.hidden = true;
     pauseLayer.hidden = true;
     gameEl.hidden = true;
@@ -2316,6 +2727,7 @@ button { font-family: inherit; border: 0; cursor: pointer; }
     document.getElementById('lobby-pick').hidden = false;
     document.getElementById('lobby-wait').hidden = true;
     game = null;
+    resetRemote();
     applyRole();
   }
 
@@ -2396,6 +2808,14 @@ button { font-family: inherit; border: 0; cursor: pointer; }
     draftPick: function (side, id) { tryPick(side, id); },
     getDraft: function () { return draft; },
     get online() { return { mode: online.mode, side: online.side, host: online.host, code: online.code }; },
+    get remote() {
+      return {
+        playT: remote.playT,
+        delay: remote.delay,
+        buf: remote.buf.length,
+        newestT: remote.buf.length ? remote.buf[remote.buf.length - 1].t : 0,
+      };
+    },
   };
 })();
 
