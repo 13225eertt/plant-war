@@ -993,6 +993,7 @@ button { font-family: inherit; border: 0; cursor: pointer; }
     dirty: false,
     alive: false,
     snapSeq: 0,
+    pauseWait: null,
   };
 
   const SNAP_DT = 0.04;
@@ -1596,6 +1597,12 @@ button { font-family: inherit; border: 0; cursor: pointer; }
     if (msg.t === 'input') { applyCmd(msg.cmd); return; }
     if (msg.t === 'state') {
       adoptSnap(msg.snap);
+      if (online.mode === 'net' && !online.host && online.pauseWait != null) {
+        if (!!msg.paused === !!online.pauseWait) online.pauseWait = null;
+        paused = online.pauseWait != null ? !!online.pauseWait : !!msg.paused;
+        pauseLayer.hidden = !paused;
+        return;
+      }
       if (msg.paused) {
         paused = true;
         pauseLayer.hidden = false;
@@ -2501,6 +2508,7 @@ button { font-family: inherit; border: 0; cursor: pointer; }
       netSend({ t: 'pause', on: on });
       paused = on;
       pauseLayer.hidden = !on;
+      online.pauseWait = on;
       return;
     }
     paused = on;
@@ -2677,6 +2685,7 @@ button { font-family: inherit; border: 0; cursor: pointer; }
     ended = false;
     resetRemote();
     online.snapSeq = 0;
+    online.pauseWait = null;
     endEl.hidden = true;
     pauseLayer.hidden = true;
     gameEl.hidden = true;
@@ -2728,6 +2737,7 @@ button { font-family: inherit; border: 0; cursor: pointer; }
     document.getElementById('lobby-wait').hidden = true;
     game = null;
     resetRemote();
+    online.pauseWait = null;
     applyRole();
   }
 
